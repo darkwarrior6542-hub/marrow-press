@@ -129,6 +129,35 @@ function isValidSafeImageUrl(url: string): boolean {
 
 const DATA_UPLOADS_DIR = path.resolve(process.cwd(), 'data', 'uploads');
 
+async function persistBase64Upload(rawUrl: string): Promise<string> {
+  const match = /^data:image\/(png|jpeg|jpg|webp);base64,([A-Za-z0-9+/=]+)$/i.exec(
+    rawUrl.trim()
+  );
+  if (!match) return rawUrl;
+  const rawExt = match[1].toLowerCase();
+  const ext = rawExt === 'jpeg' ? 'jpg' : rawExt;
+  const buffer = Buffer.from(match[2], 'base64');
+  if (buffer.length === 0 || buffer.length > 5_000_000) return rawUrl;
+  await fs.promises.mkdir(DATA_UPLOADS_DIR, { recursive: true });
+  const filename = `${crypto.randomBytes(16).toString('hex')}.${ext}`;
+  await fs.promises.writeFile(path.join(DATA_UPLOADS_DIR, filename), buffer);
+  return `/api/uploads/${filename}`;
+}
+
+function cleanTitleFromFilename(filename: string): string {
+  const base = String(filename || '')
+    .replace(/\.[^.]+$/, '')
+    .replace(/[_-]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!base) return 'Untitled Studio Print';
+  return base
+    .split(' ')
+    .map((w) => (w.length > 0 ? w[0].toUpperCase() + w.slice(1) : w))
+    .join(' ')
+    .slice(0, 80);
+}
+
 function isValidTimeHHMM(value: unknown): value is string {
   return typeof value === 'string' && /^([01]\d|2[0-3]):([0-5]\d)$/.test(value.trim());
 }
@@ -2978,6 +3007,131 @@ async function createApp() {
   });
 
   // Seller Poster CRUD (with Normal & Better quality pricing, optional discount, simplified specs)
+  api.post('/posters/bulk-describe', requireSellerAuth, async (req, res) => {
+    try {
+      const body = req.body as {
+        imageUrl?: unknown;
+        filename?: unknown;
+        categories?: unknown;
+        defaultCategory?: unknown;
+        defaultArtist?: unknown;
+      };
+      const imageUrl = typeof body.imageUrl === 'string' ? body.imageUrl.trim() : '';
+      const filename = typeof body.filename === 'string' ? body.filename : '';
+      const categories = Array.isArray(body.categories)
+        ? body.categories.filter((c): c is string => typeof c === 'string' && c.trim().length > 0)
+        : ['Modernist', 'Botanical', 'Minimal'];
+      const defaultCategory =
+        typeof body.defaultCategory === 'string' && body.defaultCategory.trim()
+          ? body.defaultCategory.trim()
+          : categories[0] || 'Modernist';
+      const defaultArtist =
+        typeof body.defaultArtist === 'string' && body.defaultArtist.trim()
+          ? body.defaultArtist.trim()
+          : 'Studio Archive';
+
+      const fallbackTitle = cleanTitleFromFilename(filename);
+      const fallbackResult = {
+        title: fallbackTitle,
+        artist: defaultArtist,
+        category: defaultCategory,
+        orientation: 'Portrait' as PosterOrientation,
+        description: `Curated archival print "${fallbackTitle}" printed on heavyweight matte cotton paper.`,
+        aiGenerated: false,
+      };
+
+      const apiKey = (process.env.GEMINI_API_KEY || '').trim();
+      const match = /^data:(image\/(?:png|jpeg|jpg|webp));base64,([A-Za-z0-9+/=]+)$/i.exec(
+        imageUrl
+      );
+      if (!apiKey || apiKey === 'MY_GEMINI_API_KEY' || !match) {
+        res.json(fallbackResult);
+        return;
+      }
+
+      const { GoogleGenAI } = await import('@google/genai');
+      const ai = new GoogleGenAI({ apiKey });
+      const mimeType = match[1].toLowerCase() === 'image/jpg' ? 'image/jpeg' : match[1].toLowerCase();
+      const base64Data = match[2];
+
+      const prompt = [
+        'You are a curator for an independent poster & wall art store.',
+        'Look at this poster/artwork image and respond with ONLY valid JSON (no markdown fences) matching:',
+        '{"title":"2 to 5 poetic gallery words","category":"one exact match from categories list","orientation":"Portrait|Landscape|Square","description":"1 concise editorial sentence, 15 to 30 words"}',
+        `Allowed categories: ${categories.join(', ')}.`,
+      ].join('\n');
+
+      const response = await ai.models.generateContent({
+        model: 'gemini-2.5-flash',
+        contents: [
+          {
+            inlineData: {
+              mimeType,
+              data: base64Data,
+            },
+          },
+          { text: prompt },
+        ],
+      });
+
+      const rawText = (response.text || '').trim().replace(/^```json\s*/i, '').replace(/```$/, '').trim();
+      const parsed = JSON.parse(rawText) as {
+        title?: string;
+        category?: string;
+        orientation?: string;
+        description?: string;
+      };
+
+      const pickedCategory =
+        parsed.category && categories.includes(parsed.category.trim())
+          ? parsed.category.trim()
+          : defaultCategory;
+      const pickedOrientation: PosterOrientation = ALL_ORIENTATIONS.includes(
+        parsed.orientation as PosterOrientation
+      )
+        ? (parsed.orientation as PosterOrientation)
+        : 'Portrait';
+
+      res.json({
+        title:
+          typeof parsed.title === 'string' && parsed.title.trim().length >= 2
+            ? parsed.title.trim().slice(0, 90)
+            : fallbackTitle,
+        artist: defaultArtist,
+        category: pickedCategory,
+        orientation: pickedOrientation,
+        description:
+          typeof parsed.description === 'string' && parsed.description.trim().length >= 10
+            ? parsed.description.trim().slice(0, 500)
+            : fallbackResult.description,
+        aiGenerated: true,
+      });
+    } catch {
+      const body = req.body as {
+        filename?: unknown;
+        defaultCategory?: unknown;
+        defaultArtist?: unknown;
+      };
+      const fallbackTitle = cleanTitleFromFilename(
+        typeof body?.filename === 'string' ? body.filename : ''
+      );
+      res.json({
+        title: fallbackTitle,
+        artist:
+          typeof body?.defaultArtist === 'string' && body.defaultArtist.trim()
+            ? body.defaultArtist.trim()
+            : 'Studio Archive',
+        category:
+          typeof body?.defaultCategory === 'string' && body.defaultCategory.trim()
+            ? body.defaultCategory.trim()
+            : 'Modernist',
+        orientation: 'Portrait',
+        description: `Curated archival print "${fallbackTitle}" printed on heavyweight matte cotton paper.`,
+        aiGenerated: false,
+      });
+    }
+  });
+
   api.post('/posters', requireSellerAuth, async (req, res) => {
     try {
       const body = req.body as {
@@ -3077,6 +3231,10 @@ async function createApp() {
         return;
       }
 
+      const storedImageUrl = imageUrl.startsWith('data:image/')
+        ? await persistBase64Upload(imageUrl)
+        : imageUrl;
+
       const newPoster: Poster = {
         id: `pst-${crypto.randomBytes(4).toString('hex')}`,
         title,
@@ -3094,7 +3252,7 @@ async function createApp() {
         edition,
         ...(paperSpec ? { paperSpec } : {}),
         description,
-        imageUrl,
+        imageUrl: storedImageUrl,
         galleryImages: galleryImages.length > 0 ? galleryImages : undefined,
         featured,
         viewsCount: 0,
