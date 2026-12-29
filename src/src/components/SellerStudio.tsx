@@ -1,4 +1,5 @@
 import { ChangeEvent, FormEvent, useCallback, useEffect, useRef, useState } from 'react';
+import { BulkUploadPostersModal } from './BulkUploadPostersModal';
 import {
   ArrowDown,
   ArrowUp,
@@ -181,6 +182,7 @@ export function SellerStudio({
   >([]);
   const [settingsForm, setSettingsForm] = useState<WebsiteSettings>(DEFAULT_WEBSITE_SETTINGS);
   const [savingSettings, setSavingSettings] = useState(false);
+  const [showBulkUpload, setShowBulkUpload] = useState(false);
   const [resettingSettings, setResettingSettings] = useState(false);
   const [confirmResetSettings, setConfirmResetSettings] = useState(false);
   const [settingsSubTab, setSettingsSubTab] = useState<
@@ -2460,13 +2462,22 @@ export function SellerStudio({
                   <h2 className="font-editorial text-xl font-medium text-[#141413]">
                     {editingPosterId ? 'Edit Artwork' : 'Add New Artwork'}
                   </h2>
-                  {editingPosterId && (
+                  {editingPosterId ? (
                     <button
                       type="button"
                       onClick={resetPosterForm}
                       className="text-xs text-[#57554F] underline cursor-pointer"
                     >
                       Cancel edit
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setShowBulkUpload(true)}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-[#1C3D34]/10 text-[#1C3D34] border border-[#1C3D34]/20 rounded-md hover:bg-[#1C3D34]/15 cursor-pointer"
+                    >
+                      <Sparkles className="w-3.5 h-3.5" />
+                      Bulk Upload
                     </button>
                   )}
                 </div>
@@ -6399,6 +6410,17 @@ export function SellerStudio({
             </button>
           </div>
         </div>
+      )}
+      {showBulkUpload && (
+        <BulkUploadPostersModal
+          token={token}
+          categories={categories}
+          onClose={() => setShowBulkUpload(false)}
+          onComplete={async (count) => {
+            await onCatalogChange();
+            setStatusMessage(`Published ${count} new poster${count === 1 ? '' : 's'} to your store.`);
+          }}
+        />
       )}
     </section>
   );
