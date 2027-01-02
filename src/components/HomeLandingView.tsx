@@ -1248,16 +1248,6 @@ export function HomeLandingView({
             </button>
           </div>
 
-            <button
-              type="button"
-              onClick={() => onNavigate('shop')}
-              className="inline-flex items-center gap-1 px-3 py-1.5 text-[11px] sm:text-xs font-medium bg-white hover:bg-[#EFECE5] text-[#141413] border border-[#24241F]/15 rounded-xs transition-colors cursor-pointer shrink-0"
-            >
-              <span>Shop all ({posters.length})</span>
-              <ArrowRight className="w-3 h-3" />
-            </button>
-          </div>
-
           {/* Quick Category Filter Pills */}
           <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-3 mb-4 -mx-4 px-4 sm:mx-0 sm:px-0">
             {feedCategories.map((cat) => {
