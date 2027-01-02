@@ -1,6 +1,0 @@
-{
-  "name": "Marrow Press",
-  "description": "Curated archival art poster studio with integrated payment checkout, order tracking, and seller catalog management.",
-  "requestFramePermissions": [],
-  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
-}
